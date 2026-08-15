@@ -1,0 +1,6 @@
+node_modules/
+.env
+runner/.env
+.DS_Store
+dist/
+*.log
