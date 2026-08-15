@@ -118,7 +118,7 @@ export default function App() {
     const { error } = await supabase.from('projects').insert([{ id: projectId, name: 'My AI-Native App' }]);
     if (error) return alert("Error: " + error.message);
     
-    await supabase.from('project_members').insert([{ project_id: projectId, user_id: session.user.id, role: 'owner' }]);
+    await supabase.from('project_members').insert([{ project_id: projectId, user_id: session.user.id, role: 'admin' }]);
     const { data: proj } = await supabase.from('projects').select('*').eq('id', projectId).single();
     setProject(proj);
   };
