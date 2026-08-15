@@ -280,6 +280,41 @@ COMMUNICATION: Use report_to_agent to send your review findings back to the rele
                }
            }
        }
+     })
+     .subscribe();
+
+  // Listen for new project invites and send auth emails
+  console.log('[Runner] Subscribing to project_invites...');
+  supabase
+    .channel('project_invites_channel')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'project_invites' }, async payload => {
+      const invite = payload.new;
+      console.log(`[Runner] New invite for ${invite.email} to project ${invite.project_id} (role: ${invite.role})`);
+
+      // Determine the app URL for the redirect link
+      const appUrl = process.env.APP_URL || 'http://localhost:5173';
+      const redirectTo = `${appUrl}?token=${invite.token}`;
+
+      try {
+        // Use Admin API (service role key) to send the Supabase Auth invite email
+        const { error } = await supabase.auth.admin.inviteUserByEmail(invite.email, {
+          redirectTo,
+          data: {
+            project_id: invite.project_id,
+            role: invite.role,
+            invite_token: invite.token
+          }
+        });
+
+        if (error) {
+          // User may already exist — that's fine, they still have the token link
+          console.warn(`[Runner] Auth invite warning for ${invite.email}: ${error.message}`);
+        } else {
+          console.log(`[Runner] ✉️ Auth invite email sent to ${invite.email}`);
+        }
+      } catch (err: any) {
+        console.error(`[Runner] Failed to send auth invite to ${invite.email}:`, err.message);
+      }
     })
     .subscribe();
 }

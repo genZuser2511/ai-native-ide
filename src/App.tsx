@@ -6,7 +6,7 @@ import { Terminal as XTerm } from 'xterm';
 import { FitAddon } from 'xterm-addon-fit';
 import 'xterm/css/xterm.css';
 import { 
-  Folder, FileCode, Users, Activity, Play, Search, Menu, Plus, AlertTriangle, Terminal as TerminalIcon, MessageSquare, BrainCircuit, X, ShieldAlert, CheckCircle2, Trash2, ChevronRight, ChevronDown, FolderOpen
+  Folder, FileCode, Users, Play, Menu, Plus, AlertTriangle, Terminal as TerminalIcon, MessageSquare, BrainCircuit, X, ShieldAlert, CheckCircle2, Trash2, ChevronRight, ChevronDown, FolderOpen, UserPlus, Link2, Copy, Check
 } from 'lucide-react';
 
 export default function App() {
@@ -14,7 +14,7 @@ export default function App() {
   const [project, setProject] = useState<any>(null);
   const [files, setFiles] = useState<any[]>([]);
   const [activeFileId, setActiveFileId] = useState<string | null>(null);
-  const [fileContent, setFileContent] = useState('');
+  const [_fileContent, setFileContent] = useState('');
   const [conflictWarning, setConflictWarning] = useState(false);
   const [presence, setPresence] = useState<any>({});
   
@@ -24,20 +24,20 @@ export default function App() {
   const [chatInput, setChatInput] = useState('');
   const [targetAgentId, setTargetAgentId] = useState<string>('');
   
-  const [logs, setLogs] = useState<any[]>([]);
+  const [_logs, setLogs] = useState<any[]>([]);
   const [showTerminal, setShowTerminal] = useState(true);
   const [terminalSessionId] = useState(`term_${crypto.randomUUID()}`);
   const xtermRef = useRef<any>(null);
   
   // Phase 4 state
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'editor' | 'preview'>('editor');
+  const [activeTab, setActiveTab] = useState<'editor' | 'preview' | 'history'>('editor');
   const [drafts, setDrafts] = useState<any[]>([]);
   const [fileHistory, setFileHistory] = useState<any[]>([]);
   
   const [memories, setMemories] = useState<any[]>([]);
   const [showSpawnModal, setShowSpawnModal] = useState(false);
-  const [spawnForm, setSpawnForm] = useState({ name: '', role: 'Frontend', prompt: '', path: '/*', perm: 'WRITE' });
+  const [spawnForm, setSpawnForm] = useState<{name: string; role: string; prompt: string; path: string; perm: string; template_id?: string; model_id?: string}>({ name: '', role: 'Frontend', prompt: '', path: '/*', perm: 'WRITE' });
   const [showSecurityModal, setShowSecurityModal] = useState(false);
   const [securityForm, setSecurityForm] = useState({ path_pattern: '', access_level: 'REVIEW_REQUIRED' });
   const [protectedPaths, setProtectedPaths] = useState<any[]>([]);
@@ -47,6 +47,13 @@ export default function App() {
   const [modelCatalog, setModelCatalog] = useState<any[]>([]);
   const [agentRuns, setAgentRuns] = useState<any[]>([]);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(['']));
+
+  // Collaboration invite state
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const [inviteForm, setInviteForm] = useState({ email: '', role: 'collaborator' });
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviteResult, setInviteResult] = useState<{ url: string; email: string } | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
 
   const activeFile = files.find(f => f.id === activeFileId);
   const activeFileRef = useRef<any>(null);
@@ -64,12 +71,38 @@ export default function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => setSession(session));
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => setSession(session));
+
+    // Detect invite token in URL and redeem it after auth
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('token');
+    if (token) {
+      // Store token so we can redeem it once session is available
+      sessionStorage.setItem('pending_invite_token', token);
+      // Clean the URL
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
     return () => subscription.unsubscribe();
   }, []);
 
   useEffect(() => {
     if (!session) return;
-    fetchProject();
+
+    // Redeem any pending invite token now that we are authenticated
+    const pendingToken = sessionStorage.getItem('pending_invite_token');
+    if (pendingToken) {
+      sessionStorage.removeItem('pending_invite_token');
+      supabase.rpc('redeem_invite', { p_token: pendingToken }).then(({ data, error }) => {
+        if (error || data?.error) {
+          alert(`Invite error: ${error?.message || data?.error}`);
+        } else {
+          alert(`✅ You joined the project as ${data.role}! Reloading...`);
+          window.location.reload();
+        }
+      });
+    } else {
+      fetchProject();
+    }
   }, [session]);
 
   const fetchProject = async () => {
@@ -132,7 +165,7 @@ export default function App() {
                if (template && template.default_permissions) {
                   const insertedAgent = currentAgents.find(ag => ag.agent_name === newAgent.agent_name);
                   if (insertedAgent) {
-                     const perms = template.default_permissions.map(p => ({
+                     const perms = template.default_permissions.map((p: {path: string; level: string}) => ({
                         agent_id: insertedAgent.id,
                         path_pattern: p.path,
                         access_level: p.level
@@ -308,10 +341,9 @@ export default function App() {
   const handleManualRun = async () => {
     if (!activeFile) return alert("Please select a file to run first.");
     let command = '';
-    let language = 'python';
     if (activeFile.path.endsWith('.py')) { command = `python ${activeFile.path}`; }
-    else if (activeFile.path.endsWith('.js') || activeFile.path.endsWith('.ts')) { command = `node ${activeFile.path}`; language = 'node'; }
-    else if (activeFile.path.endsWith('.cpp')) { command = `g++ ${activeFile.path} -o out && ./out`; language = 'cpp'; }
+    else if (activeFile.path.endsWith('.js') || activeFile.path.endsWith('.ts')) { command = `node ${activeFile.path}`; }
+    else if (activeFile.path.endsWith('.cpp')) { command = `g++ ${activeFile.path} -o out && ./out`; }
     else { command = prompt("Enter terminal command to run:") || ''; if (!command) return; }
 
     const { error } = await supabase.from('executions').insert([{ project_id: project.id, command, requested_by: session.user.id, status: 'pending' }]);
@@ -439,6 +471,44 @@ export default function App() {
     }
   };
 
+  // Generate an invite link and store the invite record
+  const handleInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!inviteForm.email.trim()) return;
+    setInviteLoading(true);
+    setInviteResult(null);
+
+    // Insert invite record — runner will pick this up and send the Supabase Auth email
+    const { data: invite, error } = await supabase
+      .from('project_invites')
+      .insert([{
+        project_id: project.id,
+        invited_by: session.user.id,
+        email: inviteForm.email.trim(),
+        role: inviteForm.role,
+      }])
+      .select('token')
+      .single();
+
+    setInviteLoading(false);
+
+    if (error || !invite) {
+      alert(`Failed to create invite: ${error?.message || 'Unknown error'}`);
+      return;
+    }
+
+    const appBase = window.location.origin;
+    const url = `${appBase}?token=${invite.token}`;
+    setInviteResult({ url, email: inviteForm.email });
+    setInviteForm({ email: '', role: 'collaborator' });
+  };
+
+  const copyInviteUrl = (url: string) => {
+    navigator.clipboard.writeText(url);
+    setCopiedInvite(true);
+    setTimeout(() => setCopiedInvite(false), 2000);
+  };
+
   if (!session) return <Auth />;
   if (!project) return (
     <div className="min-h-screen flex items-center justify-center bg-zinc-950 text-zinc-300 flex-col gap-4">
@@ -459,6 +529,9 @@ export default function App() {
         <div className="flex items-center gap-3">
           <button onClick={() => setShowSecurityModal(true)} className="flex items-center gap-2 px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 rounded-md transition-colors text-sm font-medium">
             <ShieldAlert className="w-4 h-4 text-zinc-400" /> Security
+          </button>
+          <button onClick={() => setShowInviteModal(true)} className="flex items-center gap-2 px-3 py-1.5 bg-blue-900/40 hover:bg-blue-900/60 text-blue-400 rounded-md transition-colors text-sm font-medium border border-blue-900/50">
+            <UserPlus className="w-4 h-4" /> Invite
           </button>
           <button onClick={handleManualRun} className="flex items-center gap-2 px-3 py-1.5 bg-green-900/40 hover:bg-green-900/60 text-green-400 rounded-md transition-colors text-sm font-medium border border-green-900/50">
             <Play className="w-4 h-4" /> Run
@@ -719,7 +792,7 @@ export default function App() {
                     </div>
                   ) : (
                     <div className="w-full h-full bg-white relative">
-                       <iframe src={previewUrl} className="w-full h-full border-0" />
+                       <iframe src={previewUrl ?? undefined} className="w-full h-full border-0" />
                        <div className="absolute top-2 right-2 flex gap-2">
                           <button onClick={() => setPreviewUrl(null)} className="px-2 py-1 bg-zinc-800 text-white rounded text-xs">Close</button>
                        </div>
@@ -1034,6 +1107,114 @@ export default function App() {
                  ))}
                  {checkpoints.length === 0 && <div className="text-xs text-zinc-600 italic">No checkpoints exist.</div>}
                </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showInviteModal && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-xl w-[440px] overflow-hidden shadow-2xl">
+            <div className="px-5 py-4 border-b border-zinc-800 flex justify-between items-center bg-zinc-950">
+              <h3 className="text-white font-semibold flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-blue-400" /> Invite Collaborator
+              </h3>
+              <button onClick={() => { setShowInviteModal(false); setInviteResult(null); }} className="text-zinc-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {!inviteResult ? (
+                <form onSubmit={handleInvite} className="space-y-4">
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5 font-medium">Friend's Email</label>
+                    <input
+                      type="email"
+                      required
+                      value={inviteForm.email}
+                      onChange={e => setInviteForm({ ...inviteForm, email: e.target.value })}
+                      placeholder="friend@example.com"
+                      className="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2.5 text-sm text-zinc-200 outline-none focus:border-blue-500 transition-colors"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5 font-medium">Role</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['viewer', 'collaborator', 'admin'] as const).map(role => (
+                        <button
+                          key={role}
+                          type="button"
+                          onClick={() => setInviteForm({ ...inviteForm, role })}
+                          className={`py-2 px-3 rounded-lg text-sm font-medium border transition-all ${
+                            inviteForm.role === role
+                              ? 'bg-blue-600 border-blue-500 text-white'
+                              : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:border-zinc-600'
+                          }`}
+                        >
+                          {role.charAt(0).toUpperCase() + role.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-[11px] text-zinc-500 mt-2">
+                      {inviteForm.role === 'viewer' && '👁 Can view files and chat — cannot edit or interact with agents.'}
+                      {inviteForm.role === 'collaborator' && '✏️ Can chat with agents, edit files, and approve drafts.'}
+                      {inviteForm.role === 'admin' && '👑 Full access — can invite others and manage permissions.'}
+                    </p>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={inviteLoading}
+                    className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-lg font-medium transition-colors flex items-center justify-center gap-2"
+                  >
+                    {inviteLoading ? (
+                      <span className="animate-pulse">Generating invite...</span>
+                    ) : (
+                      <><Link2 className="w-4 h-4" /> Generate Invite Link</>
+                    )}
+                  </button>
+                </form>
+              ) : (
+                <div className="space-y-4">
+                  <div className="bg-green-950/40 border border-green-800/50 rounded-lg p-3">
+                    <p className="text-sm text-green-300 font-medium">✅ Invite created for {inviteResult.email}</p>
+                    <p className="text-xs text-green-400/70 mt-1">Expires in 7 days · One-time use</p>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5 font-medium">Invite Link — Share this with your friend</label>
+                    <div className="flex gap-2">
+                      <input
+                        readOnly
+                        value={inviteResult.url}
+                        className="flex-1 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-zinc-300 font-mono outline-none"
+                      />
+                      <button
+                        onClick={() => copyInviteUrl(inviteResult!.url)}
+                        className={`px-3 py-2 rounded-lg border transition-all flex items-center gap-1.5 text-sm ${
+                          copiedInvite
+                            ? 'bg-green-900/40 border-green-700 text-green-400'
+                            : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'
+                        }`}
+                      >
+                        {copiedInvite ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                        {copiedInvite ? 'Copied!' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="text-xs text-zinc-500 space-y-1">
+                    <p>📋 When your friend opens the link:</p>
+                    <p className="pl-3">1. They sign up or log in to the app</p>
+                    <p className="pl-3">2. The app automatically adds them to this project</p>
+                    <p className="pl-3">3. They see all shared files, chat, and agents in real-time</p>
+                  </div>
+                  <button
+                    onClick={() => setInviteResult(null)}
+                    className="w-full py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg text-sm transition-colors"
+                  >
+                    Invite Another Person
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -4,3 +4,5 @@ runner/.env
 .DS_Store
 dist/
 *.log
+
+.vercel
