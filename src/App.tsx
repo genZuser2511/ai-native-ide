@@ -106,7 +106,13 @@ export default function App() {
   }, [session]);
 
   const fetchProject = async () => {
-    const { data: members } = await supabase.from('project_members').select('project_id').eq('user_id', session.user.id).limit(1);
+    // Fetch the most recently joined project instead of a random one
+    const { data: members } = await supabase.from('project_members')
+      .select('project_id')
+      .eq('user_id', session.user.id)
+      .order('created_at', { ascending: false })
+      .limit(1);
+      
     if (members && members.length > 0) {
       const { data: proj } = await supabase.from('projects').select('*').eq('id', members[0].project_id).single();
       setProject(proj);
